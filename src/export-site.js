@@ -8,6 +8,7 @@
  *   node src/export-site.js --days 7            # today plus the next 6 days
  *   node src/export-site.js --date 2026-08-12
  *   node src/export-site.js --days 3 --genres COMEDY
+ *   node src/export-site.js --venues-only        # just refresh map positions
  */
 import { parseArgs } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import {
   GENRES,
   fetchEvents,
+  fetchVenues,
   addDays,
   londonToday,
   openSession,
@@ -74,6 +76,7 @@ async function main() {
       all: { type: 'boolean' },
       headless: { type: 'boolean' },
       'allow-partial': { type: 'boolean' },
+      'venues-only': { type: 'boolean' },
     },
   });
 
@@ -104,6 +107,17 @@ async function main() {
   };
 
   try {
+    // One request, and positions barely change, but it keeps the map in step
+    // with any venue that appears mid-festival.
+    log('\nFetching venue positions...');
+    const venues = await fetchVenues({ session, log });
+    writeFileSync(
+      join(DATA_DIR, 'venues.json'),
+      JSON.stringify({ generatedAt: new Date().toISOString(), venues }),
+    );
+    log(`  wrote ${venues.length} venues to docs/data/venues.json`);
+    if (args['venues-only']) return;
+
     if (args.all) {
       // One unfiltered pass returns every event with its complete run, so the
       // whole festival can be bucketed by date without re-querying per day.
@@ -128,7 +142,7 @@ async function main() {
   let indexDates = summary;
 
   if (args.all) {
-    const keep = new Set([...summary.map((d) => `${d.date}.json`), 'index.json']);
+    const keep = new Set([...summary.map((d) => `${d.date}.json`), 'index.json', 'venues.json']);
     for (const file of readdirSync(DATA_DIR)) {
       if (file.endsWith('.json') && !keep.has(file)) {
         rmSync(join(DATA_DIR, file));

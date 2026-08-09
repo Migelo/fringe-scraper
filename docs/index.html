@@ -14,6 +14,7 @@
     --muted: #6d675e;
     --accent: #b3122c;
     --accent-soft: #fdeef1;
+    --pin-fg: #ffffff;
     --shadow: 0 1px 2px rgba(28, 26, 23, .06), 0 4px 12px rgba(28, 26, 23, .04);
     --radius: 10px;
   }
@@ -26,11 +27,19 @@
       --muted: #9d98a6;
       --accent: #ff7a90;
       --accent-soft: #33222a;
+      --pin-fg: #16151a;
       --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 14px rgba(0, 0, 0, .25);
     }
+    /* OpenStreetMap only publishes light tiles. Inverting the tile pane alone
+       darkens the map without touching the pins, which live in another pane. */
+    #map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.95); }
   }
 
   * { box-sizing: border-box; }
+  /* Panels here toggle with the hidden attribute. Any `display` rule on one of
+     them silently outranks the UA's [hidden] and leaves an invisible overlay
+     eating clicks, which is exactly what .map-msg did over the whole map. */
+  [hidden] { display: none !important; }
   html { -webkit-text-size-adjust: 100%; }
   body {
     margin: 0;
@@ -145,6 +154,126 @@
 
   footer { padding: 24px 20px 40px; color: var(--muted); font-size: .8rem; }
 
+  /* ---- Map view ---- */
+  .viewtabs {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .viewtabs button {
+    all: unset;
+    cursor: pointer;
+    padding: 7px 14px;
+    font: inherit;
+    font-size: .9rem;
+    color: var(--muted);
+    background: var(--bg);
+  }
+  .viewtabs button:hover { color: var(--text); }
+  /* The accent is a light pink in dark mode, so the active tab tints rather
+     than fills — white-on-accent fails contrast there. */
+  .viewtabs button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  .map-card {
+    position: relative;
+    height: min(70vh, 620px);
+    min-height: 340px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  #map { position: absolute; inset: 0; background: var(--bg); }
+  .map-msg {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    text-align: center;
+    color: var(--muted);
+    font-size: .9rem;
+    background: var(--surface);
+    z-index: 900;
+  }
+  .fitbtn {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 800;
+    font: inherit;
+    font-size: .8rem;
+    padding: 6px 10px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    cursor: pointer;
+  }
+  .fitbtn:hover { color: var(--accent); }
+  .map-note { margin: 10px 0 0; }
+
+  /* Venue pins are sized by how many shows match, so the busy courtyards read
+     at a glance. The label only fits once the circle is big enough. */
+  .pin-wrap { display: grid; place-items: center; }
+  .pin {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--pin-fg);
+    border: 2px solid var(--surface);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .35);
+    font-size: .72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    opacity: .88;
+  }
+  .pin-wrap:hover .pin, .pin-wrap:focus-visible .pin { opacity: 1; }
+  .pin-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 50%; }
+
+  .pop h3 { margin: 0 0 2px; font-size: .95rem; }
+  .pop-addr { margin: 0 0 8px; color: var(--muted); font-size: .8rem; }
+  .pop-list { margin: 0; padding: 0; list-style: none; }
+  .pop-list li { padding: 4px 0; border-top: 1px solid var(--border); }
+  .pop-list .time { font-variant-numeric: tabular-nums; font-weight: 600; margin-right: 6px; }
+  /* Leaflet gives each pin role="button" and a tab stop; this is its name. */
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Leaflet ships its own light chrome; align it with the page instead. Its
+     stylesheet is injected at runtime and so lands after this one — these all
+     need the #map prefix to outrank it, not just to scope. */
+  #map { font: inherit; }
+  #map .leaflet-popup-content { margin: 12px 14px; font: inherit; }
+  #map .leaflet-popup-content-wrapper, #map .leaflet-popup-tip {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
+  }
+  #map .leaflet-popup-content-wrapper { border-radius: var(--radius); }
+  #map .leaflet-popup-content a { color: var(--accent); }
+  #map .leaflet-popup-close-button { color: var(--muted); }
+  #map .leaflet-popup-close-button:hover { color: var(--text); }
+  #map .leaflet-bar a, #map .leaflet-control-attribution {
+    background: var(--surface);
+    color: var(--text);
+  }
+  #map .leaflet-bar a:hover { background: var(--accent-soft); }
+  #map .leaflet-control-attribution a { color: var(--muted); }
+
   /* The venue is its own column on wide screens, and folds into the title cell on narrow ones. */
   .venue-sm { display: none; }
   /* Narrow screens hide the Venue and Length headers, and with them their sort
@@ -198,6 +327,13 @@
       </div>
       <label class="check" title="Hide shows that can only be booked by contacting the venue."><input type="checkbox" id="avail"> Bookable online</label>
       <label class="check"><input type="checkbox" id="free"> Free only</label>
+      <div class="field">
+        <label id="viewlabel">View</label>
+        <div class="viewtabs" role="group" aria-labelledby="viewlabel">
+          <button type="button" id="view-list" aria-pressed="true">List</button>
+          <button type="button" id="view-map" aria-pressed="false">Map</button>
+        </div>
+      </div>
     </div>
   </div>
 </header>
@@ -208,7 +344,7 @@
     The underlying data is plain JSON in <code>docs/data/</code> if you'd rather read it directly.</p>
   </noscript>
   <p class="status" id="status" role="status" aria-live="polite">Loading…</p>
-  <div class="table-card">
+  <div class="table-card" id="listview">
     <table>
       <thead>
         <tr>
@@ -222,6 +358,13 @@
     </table>
     <div class="empty" id="empty" hidden>No performances match these filters.</div>
   </div>
+
+  <div class="map-card" id="mapview" hidden>
+    <div id="map"></div>
+    <button type="button" class="fitbtn" id="fit">Recentre</button>
+    <p class="map-msg" id="mapmsg" hidden></p>
+  </div>
+  <p class="status map-note" id="mapnote" hidden></p>
 </main>
 
 <footer class="wrap">
@@ -231,7 +374,10 @@
 
 <script>
 const el = (id) => document.getElementById(id);
-const state = { rows: [], sortKey: 'time', sortDir: 1, index: null, cache: new Map(), seq: 0 };
+const state = {
+  rows: [], sortKey: 'time', sortDir: 1, index: null, cache: new Map(), seq: 0,
+  view: 'list', venues: null, map: null, markers: null, core: null, fitted: false,
+};
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -392,6 +538,12 @@ function render() {
   el('empty').hidden = rows.length > 0;
   el('sortby').value = state.sortKey;
   syncUrl();
+
+  if (state.view === 'map') {
+    showMap(rows);
+    return;
+  }
+
   el('rows').innerHTML = rows.map((r) => {
     const tags =
       (r.free ? '<span class="tag">Free</span>' : '') +
@@ -408,6 +560,221 @@ function render() {
       <td class="len hide-sm">${r.duration ? esc(fmtDuration(r.duration)) : '—'}</td>
     </tr>`;
   }).join('');
+}
+
+// ---- Map view --------------------------------------------------------------
+
+// Pinned with an integrity hash so a compromised CDN can't rewrite the page.
+// The map is the only part of this site that reaches off-site, so it loads on
+// demand: a visitor who stays in the list never touches unpkg or the tile server.
+const LEAFLET = {
+  css: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+  cssHash: 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=',
+  js: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+  jsHash: 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=',
+};
+
+let mapAssets = null;
+
+function loadAsset(tag, props) {
+  return new Promise((resolve, reject) => {
+    const node = document.createElement(tag);
+    node.crossOrigin = 'anonymous';
+    Object.assign(node, props);
+    node.onload = resolve;
+    node.onerror = () => reject(new Error('could not load ' + (props.href || props.src)));
+    document.head.append(node);
+  });
+}
+
+function loadMapAssets() {
+  if (!mapAssets) {
+    mapAssets = Promise.all([
+      loadAsset('link', { rel: 'stylesheet', href: LEAFLET.css, integrity: LEAFLET.cssHash }),
+      loadAsset('script', { src: LEAFLET.js, integrity: LEAFLET.jsHash }),
+      fetch('data/venues.json').then((r) => {
+        if (!r.ok) throw new Error('could not load data/venues.json');
+        return r.json();
+      }),
+    ])
+      .then(([, , data]) => {
+        state.venues = new Map((data.venues ?? []).map((v) => [v.title, v]));
+      })
+      .catch((err) => {
+        mapAssets = null; // Let a later attempt retry rather than stay broken.
+        throw err;
+      });
+  }
+  return mapAssets;
+}
+
+function setMapMessage(text) {
+  el('mapmsg').textContent = text;
+  el('mapmsg').hidden = !text;
+  el('fit').hidden = !!text;
+}
+
+function showMap(rows) {
+  if (!state.venues) {
+    setMapMessage('Loading map…');
+    loadMapAssets()
+      .then(render)
+      .catch((err) => setMapMessage(
+        `Could not load the map (${err.message}). The list view has the same shows.`,
+      ));
+    return;
+  }
+  setMapMessage('');
+  renderMap(rows);
+}
+
+function ensureMap() {
+  if (state.map) return state.map;
+  state.map = L.map('map').setView([55.9486, -3.1899], 14);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(state.map);
+  state.markers = L.layerGroup().addTo(state.map);
+  return state.map;
+}
+
+/** One pin per venue, sized by how many of the filtered shows are on there. */
+function renderMap(rows) {
+  const map = ensureMap();
+  // The card is hidden until the map is opened, so Leaflet's first measurement
+  // of the container is a zero-size one.
+  map.invalidateSize();
+
+  const groups = new Map();
+  let unplaced = 0;
+
+  for (const r of rows) {
+    // A handful of listings name a space the venue index doesn't carry, so they
+    // have no position to plot. Counted below rather than dropped silently.
+    const venue = state.venues.get(r.venue);
+    if (!venue) {
+      unplaced += 1;
+      continue;
+    }
+    let group = groups.get(venue.title);
+    if (!group) groups.set(venue.title, (group = { venue, shows: [] }));
+    group.shows.push(r);
+  }
+
+  state.markers.clearLayers();
+  const busiest = Math.max(1, ...[...groups.values()].map((g) => g.shows.length));
+
+  for (const group of groups.values()) {
+    const { venue, shows } = group;
+    // Area, not radius, tracks the count — a courtyard with 90 shows shouldn't
+    // swamp the map ninety-fold.
+    const size = Math.round(18 + 28 * Math.sqrt(shows.length / busiest));
+    const label = `${venue.title} — ${shows.length} show${shows.length === 1 ? '' : 's'}`;
+
+    L.marker([venue.lat, venue.lon], {
+      title: label,
+      riseOnHover: true,
+      // The Old Town venues sit on top of each other. Stacking the big pins
+      // underneath keeps the quiet ones clickable; there is plenty of a
+      // 40px circle left showing under a 20px one.
+      zIndexOffset: -shows.length,
+      icon: L.divIcon({
+        className: 'pin-wrap',
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
+        html:
+          `<span class="pin" aria-hidden="true">${size >= 24 ? shows.length : ''}</span>` +
+          `<span class="sr-only">${esc(label)}</span>`,
+      }),
+    })
+      // Built when opened: rendering 300 popups' worth of HTML up front is
+      // work nobody asked for.
+      .bindPopup(() => popupHtml(group), { maxWidth: 300, maxHeight: 260 })
+      .addTo(state.markers);
+  }
+
+  state.core = coreBounds(groups);
+
+  const notes = [`${groups.size} venue${groups.size === 1 ? '' : 's'}`];
+  if (unplaced) {
+    notes.push(`${unplaced} show${unplaced === 1 ? '' : 's'} at venues with no published position`);
+  }
+  el('mapnote').textContent = notes.join(' · ');
+
+  if (!state.fitted) fitToResults();
+}
+
+function popupHtml({ venue, shows }) {
+  // Always chronological here, whatever the table is sorted by.
+  const list = [...shows].sort((a, b) => minutesOf(a) - minutesOf(b) || a.title.localeCompare(b.title));
+  const where = [venue.address, venue.postcode].filter(Boolean).join(', ');
+  return `<div class="pop">
+    <h3>${esc(venue.title)}</h3>
+    ${where ? `<p class="pop-addr">${esc(where)}</p>` : ''}
+    <ol class="pop-list">${list.map((r) => `<li>
+      <span class="time">${esc(r.time)}</span>${r.url
+        ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>`
+        : esc(r.title)}
+      ${r.space && r.space !== venue.title ? `<div class="meta">${esc(r.space)}</div>` : ''}
+    </li>`).join('')}</ol>
+  </div>`;
+}
+
+/**
+ * Where the shows are, rather than where the outermost pin is.
+ *
+ * Fitting every venue puts half the view in the Firth of Forth: a couple of
+ * one-show venues out in Leith or Musselburgh drag the bounds wide enough that
+ * the Old Town — which is nearly the whole festival — collapses into a single
+ * blob. Fitting the venues that hold the bulk of the performances keeps the
+ * dense middle legible; the stragglers are still pinned, just outside the
+ * opening view.
+ */
+function coreBounds(groups) {
+  const placed = [...groups.values()];
+  if (!placed.length) return null;
+
+  const total = placed.reduce((n, g) => n + g.shows.length, 0);
+  const [lat0, lon0] = placed
+    .reduce(
+      (acc, g) => [acc[0] + g.venue.lat * g.shows.length, acc[1] + g.venue.lon * g.shows.length],
+      [0, 0],
+    )
+    .map((v) => v / total);
+  // A degree of longitude is ~0.56 of a degree of latitude at this latitude.
+  const far = (v) => (v.lat - lat0) ** 2 + ((v.lon - lon0) * 0.56) ** 2;
+
+  const keep = [];
+  let covered = 0;
+  for (const g of [...placed].sort((a, b) => far(a.venue) - far(b.venue))) {
+    keep.push([g.venue.lat, g.venue.lon]);
+    covered += g.shows.length;
+    if (covered >= total * 0.95) break;
+  }
+  return L.latLngBounds(keep);
+}
+
+function fitToResults() {
+  if (!state.map || !state.core) return;
+  state.map.fitBounds(state.core, { padding: [30, 30], maxZoom: 16 });
+  state.fitted = true;
+}
+
+function setView(view) {
+  state.view = view;
+  syncViewChrome();
+  render();
+}
+
+function syncViewChrome() {
+  const isMap = state.view === 'map';
+  el('view-list').setAttribute('aria-pressed', String(!isMap));
+  el('view-map').setAttribute('aria-pressed', String(isMap));
+  el('listview').hidden = isMap;
+  el('mapview').hidden = !isMap;
+  el('mapnote').hidden = !isMap;
 }
 
 function setSort(key) {
@@ -442,6 +809,9 @@ el('sortby').addEventListener('change', (e) => {
   if (e.target.value !== state.sortKey) setSort(e.target.value);
 });
 el('date').addEventListener('change', (e) => loadDate(e.target.value).catch(showError));
+el('view-list').addEventListener('click', () => setView('list'));
+el('view-map').addEventListener('click', () => setView('map'));
+el('fit').addEventListener('click', fitToResults);
 ['genre', 'from', 'to', 'avail', 'free'].forEach((id) => el(id).addEventListener('change', render));
 let searchTimer;
 el('q').addEventListener('input', () => {
@@ -460,6 +830,7 @@ function syncUrl() {
   add('q', el('q').value.trim());
   if (el('avail').checked) p.set('bookable', '1');
   if (el('free').checked) p.set('free', '1');
+  if (state.view === 'map') p.set('view', 'map');
   if (state.sortKey !== 'time' || state.sortDir !== 1) {
     p.set('sort', state.sortKey + (state.sortDir === 1 ? '' : ':desc'));
   }
@@ -475,6 +846,8 @@ function applyUrl() {
   if (p.get('q')) el('q').value = p.get('q');
   el('avail').checked = p.get('bookable') === '1';
   el('free').checked = p.get('free') === '1';
+  if (p.get('view') === 'map') state.view = 'map';
+  syncViewChrome();
   const sort = p.get('sort');
   if (sort) {
     const [key, dir] = sort.split(':');

@@ -58,6 +58,21 @@ const EVENTS_SEARCH = `query EventsSearch($criteria: SearchCriteriaInput!) {
   }
 }`;
 
+const VENUES_SEARCH = `query Venues($criteria: SearchCriteriaInput!) {
+  venues(input: $criteria) {
+    total
+    results {
+      id
+      title
+      slug
+      geoLocation
+      address1
+      address2
+      postCode
+    }
+  }
+}`;
+
 const partsFmt = new Intl.DateTimeFormat('en-GB', {
   timeZone: LONDON_TZ,
   year: 'numeric',
@@ -148,7 +163,7 @@ export async function openSession({ headless = false, log = () => {} } = {}) {
   }
   log('Session established.');
 
-  const query = (variables) =>
+  const query = (variables, document = EVENTS_SEARCH) =>
     page.evaluate(
       async ({ url, q, vars, bearer }) => {
         const res = await fetch(url, {
@@ -166,7 +181,7 @@ export async function openSession({ headless = false, log = () => {} } = {}) {
         if (json.errors?.length) throw new Error(`GraphQL error: ${json.errors[0].message}`);
         return json.data;
       },
-      { url: API, q: EVENTS_SEARCH, vars: variables, bearer: token },
+      { url: API, q: document, vars: variables, bearer: token },
     );
 
   return { query, close: () => browser.close() };
@@ -268,6 +283,75 @@ export async function fetchEvents({
   }
 
   return [...byId.values()];
+}
+
+/**
+ * Two address lines into one.
+ *
+ * The second line is frequently a fragment of the first rather than a
+ * continuation of it — "Roman Eagle Lodge, 2 Johnston Terrace" followed by
+ * "2 Johnston Terrace" — so concatenating blindly stutters.
+ */
+function joinAddress(line1, line2) {
+  const a = clean(line1);
+  const b = clean(line2);
+  const covers = (x, y) => y && x.toLowerCase().includes(y.toLowerCase());
+  if (covers(a, b)) return a;
+  if (covers(b, a)) return b;
+  return [a, b].filter(Boolean).join(', ');
+}
+
+/** Edinburgh, generously bounded. Guards against a mis-parsed point in the sea. */
+const CITY_BOUNDS = { minLat: 55.8, maxLat: 56.05, minLon: -3.5, maxLon: -2.9 };
+
+/**
+ * Every venue the festival lists, with the position it publishes.
+ *
+ * The API returns `geoLocation` as a "lat,lon" string rather than a pair of
+ * numbers, and a handful of venues carry no usable point at all, so anything
+ * that doesn't parse to somewhere in Edinburgh is dropped rather than plotted
+ * off the coast of Africa.
+ */
+export async function fetchVenues({ per = 500, delayMs = 300, session, log = () => {} }) {
+  const byId = new Map();
+  let total = Infinity;
+
+  for (let page = 0; byId.size < total; page += 1) {
+    const block = (await session.query({ criteria: { page, per, sortBy: 'TITLE', sortBySeed: '0' } }, VENUES_SEARCH)).venues;
+    total = block.total;
+    if (!block.results.length) break;
+    for (const v of block.results) byId.set(v.id, v);
+    log(`  fetched ${byId.size}/${total} venues`);
+    if (byId.size < total) await sleep(delayMs);
+  }
+
+  const venues = [];
+  let unplaced = 0;
+
+  for (const v of byId.values()) {
+    const [lat, lon] = String(v.geoLocation ?? '').split(',').map(Number);
+    const placed =
+      Number.isFinite(lat) && Number.isFinite(lon) &&
+      lat >= CITY_BOUNDS.minLat && lat <= CITY_BOUNDS.maxLat &&
+      lon >= CITY_BOUNDS.minLon && lon <= CITY_BOUNDS.maxLon;
+
+    if (!placed) {
+      unplaced += 1;
+      continue;
+    }
+
+    venues.push({
+      title: clean(v.title),
+      slug: v.slug ?? '',
+      lat,
+      lon,
+      address: joinAddress(v.address1, v.address2),
+      postcode: clean(v.postCode),
+    });
+  }
+
+  if (unplaced) log(`  ${unplaced} venue(s) have no usable position and won't appear on the map`);
+  return venues;
 }
 
 /**

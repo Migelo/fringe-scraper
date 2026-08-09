@@ -7,7 +7,7 @@ doesn't give you.
 **→ [migelo.github.io/fringe-scraper](https://migelo.github.io/fringe-scraper/)**
 
 - **CLI** — print a day's listings as a table, JSON, or CSV.
-- **Web page** — a static site with sortable columns and filters.
+- **Web page** — a static site with sortable columns, filters, and a map view.
 
 ## Quick start
 
@@ -63,9 +63,18 @@ Genres: `CABARET`, `CHILDRENS_SHOWS`, `COMEDY`, `CIRCUS`, `EVENTS`, `EXHIBITIONS
 
 Published at **<https://migelo.github.io/fringe-scraper/>**.
 
-`docs/` is a dependency-free static site served by GitHub Pages. It reads the
+`docs/` is a static site served by GitHub Pages, with no build step. It reads the
 JSON in `docs/data/`, and sorts and filters entirely in the browser: click any
 column to sort, and filter by genre, time window, venue, or free text.
+
+**Map view** plots the same filtered shows on Edinburgh, one pin per venue sized
+by how many shows are on there; click a pin for that venue's programme in time
+order. Filter to comedy after 20:00 and you can see which corner of town to head
+for. The whole view — date, filters and all — lives in the URL, so `?view=map`
+is shareable.
+
+The map loads [Leaflet](https://leafletjs.com) and OpenStreetMap tiles on
+demand: open the list view and nothing off-site is fetched at all.
 
 Regenerate the data and push:
 
@@ -73,6 +82,10 @@ Regenerate the data and push:
 node src/export-site.js --all
 git commit -am "Refresh listings" && git push
 ```
+
+Every run also refreshes `docs/data/venues.json`, the venue positions the map
+reads. `--venues-only` refreshes just those, in a single request, without
+re-scraping the listings.
 
 `--all` scrapes the entire festival in a single pass — every genre, every date,
 about 45 seconds. It works because each event comes back with its complete run of
@@ -124,6 +137,11 @@ the exporter locally.
   short day. `--allow-partial` overrides that.
 - **One row per performance, not per show.** A show with two slots on the same
   day appears twice, which is what you want when sorting by time.
+- **Venue positions are a separate query.** The API publishes each venue's
+  location as a `"lat,lon"` string, fetched once for all 313 venues rather than
+  repeated on every performance row. One venue publishes no usable position, and
+  a handful of listings name a space that isn't in the venue list; the map counts
+  those rather than quietly dropping them.
 
 ## Being a good citizen
 
