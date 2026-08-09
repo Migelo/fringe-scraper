@@ -183,7 +183,7 @@
         <label for="q">Search</label>
         <input type="search" id="q" placeholder="Show, venue or company">
       </div>
-      <label class="check"><input type="checkbox" id="avail"> Available only</label>
+      <label class="check" title="Hide shows that can only be booked by contacting the venue."><input type="checkbox" id="avail"> Bookable online</label>
       <label class="check"><input type="checkbox" id="free"> Free only</label>
     </div>
   </div>
@@ -214,7 +214,7 @@
 
 <script>
 const el = (id) => document.getElementById(id);
-const state = { rows: [], sortKey: 'time', sortDir: 1, index: null };
+const state = { rows: [], sortKey: 'time', sortDir: 1, index: null, cache: new Map(), seq: 0 };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -260,27 +260,63 @@ function formatDate(iso) {
 }
 
 async function loadDate(date) {
+  if (state.cache.has(date)) {
+    state.rows = state.cache.get(date);
+    render();
+    return;
+  }
+
+  // Switching dates quickly can land responses out of order; only the newest
+  // request is allowed to write to state.
+  const token = ++state.seq;
   el('status').textContent = 'Loading ' + formatDate(date) + '…';
-  const res = await fetch(`data/${date}.json`, { cache: 'no-cache' });
-  if (!res.ok) throw new Error('No data file for ' + date);
-  const json = await res.json();
-  state.rows = json.performances ?? [];
+
+  let json;
+  try {
+    const res = await fetch(`data/${date}.json`);
+    if (!res.ok) throw new Error('No data file for ' + date);
+    json = await res.json();
+  } catch (err) {
+    if (token !== state.seq) return;
+    state.rows = [];
+    render();
+    throw err;
+  }
+
+  if (token !== state.seq) return;
+  state.cache.set(date, json.performances ?? []);
+  state.rows = state.cache.get(date);
   render();
 }
 
+// Statuses you can book online. The API has no sold-out signal, so this is the
+// only real availability information there is.
+const BOOKABLE = new Set(['TICKETS_AVAILABLE', 'TWO_FOR_ONE', 'PREVIEW_SHOW', 'FREE_TICKETED', 'EVENT_SPECIFIC']);
+
+const TAGS = {
+  TWO_FOR_ONE: '<span class="tag">2 for 1</span>',
+  PREVIEW_SHOW: '<span class="tag">Preview</span>',
+  NO_ALLOCATION_CONTACT_VENUE: '<span class="tag sold">Contact venue</span>',
+  FREE_NON_TICKETED: '',
+};
+
 function filtered() {
   const genre = el('genre').value;
-  const from = el('from').value;
-  const to = el('to').value;
+  // Compare on the same rotated clock the sort uses, so a 20:00-02:00 window
+  // spans midnight and "from 18:00" keeps that evening's 01:00 shows.
+  const from = el('from').value ? rotateClock(el('from').value) : -Infinity;
+  const to = el('to').value ? rotateClock(el('to').value) : Infinity;
   const q = el('q').value.trim().toLowerCase();
-  const availOnly = el('avail').checked;
+  const bookableOnly = el('avail').checked;
   const freeOnly = el('free').checked;
 
   return state.rows.filter((r) => {
     if (genre && r.genre !== genre) return false;
-    if (from && r.time < from) return false;
-    if (to && r.time > to) return false;
-    if (availOnly && (r.soldOut || r.cancelled)) return false;
+    if (from !== -Infinity || to !== Infinity) {
+      const t = minutesOf(r);
+      if (t < from || t > to) return false;
+    }
+    if (bookableOnly && !BOOKABLE.has(r.ticketStatus ?? 'TICKETS_AVAILABLE')) return false;
     if (freeOnly && !r.free) return false;
     if (q) {
       const hay = (r.title + ' ' + r.venue + ' ' + (r.space || '') + ' ' + (r.presentedBy || '')).toLowerCase();
@@ -295,11 +331,12 @@ function filtered() {
 // it belongs to, so rotating anything before 06:00 past the 23:xx shows is what
 // puts a day in true chronological order.
 const DAY_START = 6 * 60;
-function minutesOf(row) {
-  const [h, m] = row.time.split(':').map(Number);
+function rotateClock(hhmm) {
+  const [h, m] = hhmm.split(':').map(Number);
   const mins = h * 60 + m;
   return mins < DAY_START ? mins + 1440 : mins;
 }
+const minutesOf = (row) => rotateClock(row.time);
 
 function sorted(rows) {
   const k = state.sortKey;
@@ -325,10 +362,8 @@ function render() {
   el('empty').hidden = rows.length > 0;
   el('rows').innerHTML = rows.map((r) => {
     const tags =
-      (r.soldOut ? '<span class="tag sold">Sold out</span>' : '') +
-      (r.cancelled ? '<span class="tag sold">Cancelled</span>' : '') +
       (r.free ? '<span class="tag">Free</span>' : '') +
-      (r.ticketStatus === 'TWO_FOR_ONE' ? '<span class="tag">2 for 1</span>' : '');
+      (TAGS[r.ticketStatus] ?? '');
     const meta = [r.presentedBy, r.ageRestriction].filter(Boolean).join(' · ');
     return `<tr>
       <td class="time">${esc(r.time)}</td>
@@ -369,10 +404,15 @@ document.querySelectorAll('thead th').forEach((th) => {
 });
 el('date').addEventListener('change', (e) => loadDate(e.target.value).catch(showError));
 ['genre', 'from', 'to', 'avail', 'free'].forEach((id) => el(id).addEventListener('change', render));
-el('q').addEventListener('input', render);
+let searchTimer;
+el('q').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(render, 150);
+});
 
 function showError(err) {
   el('status').textContent = 'Error: ' + err.message;
+  el('empty').hidden = false;
 }
 
 loadIndex().catch(showError);

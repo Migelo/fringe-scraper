@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url';
 import {
   GENRES,
   fetchEvents,
-  londonParts,
+  addDays,
+  londonToday,
   openSession,
   performancesByDate,
   performancesOn,
@@ -39,10 +40,9 @@ function slim(r) {
   if (r.duration) out.duration = r.duration;
   if (r.presentedBy) out.presentedBy = r.presentedBy;
   if (r.ageRestriction) out.ageRestriction = r.ageRestriction;
-  if (r.soldOut) out.soldOut = true;
-  if (r.cancelled) out.cancelled = true;
   if (r.free) out.free = true;
-  if (r.ticketStatus === 'TWO_FOR_ONE') out.ticketStatus = r.ticketStatus;
+  // Most rows are plain TICKETS_AVAILABLE; only ship the ones that say something.
+  if (r.ticketStatus && r.ticketStatus !== 'TICKETS_AVAILABLE') out.ticketStatus = r.ticketStatus;
   return out;
 }
 
@@ -58,10 +58,11 @@ function readIndex() {
 
 function datesToScrape({ date, days }) {
   if (date) return [resolveDate(date)];
-  const start = new Date();
-  return Array.from({ length: days }, (_, i) =>
-    londonParts(new Date(start.getTime() + i * 86400000).toISOString()).date,
-  );
+  if (!Number.isInteger(days) || days < 1) {
+    throw new Error('Invalid --days. Use a positive whole number.');
+  }
+  const today = londonToday();
+  return Array.from({ length: days }, (_, i) => addDays(today, i));
 }
 
 async function main() {

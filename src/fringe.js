@@ -52,8 +52,6 @@ const EVENTS_SEARCH = `query EventsSearch($criteria: SearchCriteriaInput!) {
         dateTime
         duration
         cancelled
-        soldOut
-        ticketsAvailable
         ticketStatus
       }
     }
@@ -85,10 +83,16 @@ export function londonParts(iso) {
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
 }
 
-/** Today's date in Edinburgh, as YYYY-MM-DD. */
+/**
+ * Today's date in Edinburgh, as YYYY-MM-DD.
+ *
+ * The offset is applied as calendar arithmetic, not by adding 86,400,000 ms:
+ * across a DST boundary a "day" is 23 or 25 hours, so epoch maths skips or
+ * repeats a date.
+ */
 export function londonToday(offsetDays = 0) {
-  const d = new Date(Date.now() + offsetDays * 86400000);
-  return londonParts(d.toISOString()).date;
+  const today = londonParts(new Date().toISOString()).date;
+  return offsetDays ? addDays(today, offsetDays) : today;
 }
 
 /** Accepts today | tomorrow | yesterday | YYYY-MM-DD. */
@@ -97,8 +101,12 @@ export function resolveDate(spec) {
   if (s === 'today') return londonToday(0);
   if (s === 'tomorrow') return londonToday(1);
   if (s === 'yesterday') return londonToday(-1);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    throw new Error(`Invalid --date "${spec}". Use YYYY-MM-DD, today, or tomorrow.`);
+  // Round-tripping through addDays rejects 2026-13-45 and 2026-02-30, which a
+  // shape-only regex would wave through to the API.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || addDays(s, 0) !== s) {
+    throw new Error(
+      `Invalid --date "${spec}". Use YYYY-MM-DD, today, tomorrow, or yesterday.`,
+    );
   }
   return s;
 }
@@ -300,11 +308,9 @@ function* expand(events, { includeCancelled = false, dayStart = '06:00' } = {}) 
           presentedBy: clean(ev.presentedBy),
           ageRestriction: formatAge(ev.ageRestriction),
           priceType: ev.priceType ?? '',
-          free: !!ev.freeTicketed,
-          soldOut: !!perf.soldOut,
+          free: !!ev.freeTicketed || /^FREE_/.test(perf.ticketStatus ?? ''),
           cancelled: !!perf.cancelled,
           ticketStatus: perf.ticketStatus ?? '',
-          ticketsAvailable: perf.ticketsAvailable ?? null,
           url: ev.slug ? `https://www.edfringe.com/tickets/whats-on/${ev.slug}` : '',
           eventId: ev.id,
           performanceId: perf.id,
@@ -375,8 +381,60 @@ export function performancesByDate(events, options = {}) {
   );
 }
 
+/** Parse a HH:MM time of day into minutes, rejecting anything malformed. */
+export function parseClock(value, label) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(value).trim());
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) {
+    throw new Error(`Invalid ${label} "${value}". Use HH:MM, e.g. 18:00.`);
+  }
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+/**
+ * Match rows against a window on the Fringe clock rather than the raw string.
+ *
+ * Comparing "09:30" >= "9:00" as text is false, and a raw clock makes a
+ * late-night window inexpressible. Rotating both ends the same way the sort does
+ * fixes both: `--after 20:00 --before 02:00` spans midnight as you'd expect, and
+ * `--after 18:00` keeps the 01:00 shows that belong to that evening.
+ */
+function inWindow(after, before) {
+  const cutoff = toMinutes('06:00');
+  const rotate = (m) => (m < cutoff ? m + 1440 : m);
+  const from = after ? rotate(parseClock(after, '--after')) : -Infinity;
+  const to = before ? rotate(parseClock(before, '--before')) : Infinity;
+  return (r) => {
+    const t = rotate(toMinutes(r.time));
+    return t >= from && t <= to;
+  };
+}
+
+/**
+ * Statuses you can actually book online. The API has no sold-out signal at all —
+ * `soldOut` and `ticketsAvailable` are returned but never populated — so
+ * ticketStatus is the only real indicator of whether a slot is bookable.
+ */
+export const TICKET_STATUS_LABELS = {
+  TICKETS_AVAILABLE: 'Tickets available',
+  TWO_FOR_ONE: '2 for 1',
+  PREVIEW_SHOW: 'Preview',
+  FREE_TICKETED: 'Free, ticketed',
+  FREE_NON_TICKETED: 'Free, just turn up',
+  EVENT_SPECIFIC: 'See event details',
+  NO_ALLOCATION_CONTACT_VENUE: 'Contact venue',
+  CANCELLED: 'Cancelled',
+};
+
+export const BOOKABLE_STATUSES = new Set([
+  'TICKETS_AVAILABLE',
+  'TWO_FOR_ONE',
+  'PREVIEW_SHOW',
+  'FREE_TICKETED',
+  'EVENT_SPECIFIC',
+]);
+
 /** Apply the post-fetch filters the API doesn't express directly. */
-export function applyFilters(rows, { venue, after, before, availableOnly, freeOnly } = {}) {
+export function applyFilters(rows, { venue, after, before, bookableOnly, freeOnly } = {}) {
   let out = rows;
   if (venue) {
     const needle = venue.toLowerCase();
@@ -384,9 +442,8 @@ export function applyFilters(rows, { venue, after, before, availableOnly, freeOn
       (r) => r.venue.toLowerCase().includes(needle) || r.space.toLowerCase().includes(needle),
     );
   }
-  if (after) out = out.filter((r) => r.time >= after);
-  if (before) out = out.filter((r) => r.time <= before);
-  if (availableOnly) out = out.filter((r) => !r.soldOut && !r.cancelled);
+  if (after || before) out = out.filter(inWindow(after, before));
+  if (bookableOnly) out = out.filter((r) => BOOKABLE_STATUSES.has(r.ticketStatus));
   if (freeOnly) out = out.filter((r) => r.free);
   return out;
 }
