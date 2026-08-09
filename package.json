@@ -1,0 +1,18 @@
+{
+  "name": "fringe-scraper",
+  "version": "1.0.0",
+  "description": "Scrape Edinburgh Festival Fringe listings and sort shows by start time on a chosen date",
+  "type": "module",
+  "bin": {
+    "fringe": "./src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/cli.js"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

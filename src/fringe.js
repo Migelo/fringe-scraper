@@ -1,0 +1,341 @@
+/**
+ * Core scraping logic for edfringe.com.
+ *
+ * The public site is a Next.js app that renders nothing useful server-side: the
+ * listings come from a GraphQL API at edfringe-tikketr-web-api.equhost.com.
+ * That endpoint sits behind Cloudflare and requires a bearer token that the site
+ * issues to ordinary visitors as a cookie, so we drive a real Chrome via
+ * Playwright, let the site hand us a normal anonymous session, and then run the
+ * same query the site's own "What's On" page runs.
+ */
+
+const SITE = 'https://www.edfringe.com/tickets/whats-on?search=true';
+const API = 'https://edfringe-tikketr-web-api.equhost.com/graphql';
+const TOKEN = 'https://edfringe-tikketr-web-api.equhost.com/token';
+
+/** The festival publishes and displays everything in Edinburgh local time. */
+export const LONDON_TZ = 'Europe/London';
+
+export const GENRES = {
+  CABARET: 'Cabaret and Variety',
+  CHILDRENS_SHOWS: "Children's Shows",
+  COMEDY: 'Comedy',
+  CIRCUS: 'Dance, Physical Theatre & Circus',
+  EVENTS: 'Events',
+  EXHIBITIONS: 'Exhibitions',
+  MUSIC: 'Music',
+  OPERA: 'Musicals and Opera',
+  SPOKEN_WORD: 'Spoken Word',
+  THEATRE: 'Theatre',
+};
+
+const EVENTS_SEARCH = `query EventsSearch($criteria: SearchCriteriaInput!) {
+  events(input: $criteria) {
+    total
+    page
+    per
+    results {
+      id
+      title
+      genre
+      slug
+      duration
+      ageRestriction
+      presentedBy
+      priceType
+      freeTicketed
+      datesDisplay
+      venues { title slug }
+      spaces { title venueName }
+      performances {
+        id
+        dateTime
+        duration
+        cancelled
+        soldOut
+        ticketsAvailable
+        ticketStatus
+      }
+    }
+  }
+}`;
+
+const partsFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: LONDON_TZ,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/**
+ * Split a UTC instant into its Edinburgh-local calendar date and clock time.
+ * The API returns true UTC (a show the site lists at 18:55 comes back as
+ * 17:55Z during BST), so every date/time decision has to go through here.
+ */
+export function londonParts(iso) {
+  const p = Object.fromEntries(
+    partsFmt
+      .formatToParts(new Date(iso))
+      .filter((x) => x.type !== 'literal')
+      .map((x) => [x.type, x.value]),
+  );
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+
+/** Today's date in Edinburgh, as YYYY-MM-DD. */
+export function londonToday(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 86400000);
+  return londonParts(d.toISOString()).date;
+}
+
+/** Accepts today | tomorrow | yesterday | YYYY-MM-DD. */
+export function resolveDate(spec) {
+  const s = String(spec ?? 'today').trim().toLowerCase();
+  if (s === 'today') return londonToday(0);
+  if (s === 'tomorrow') return londonToday(1);
+  if (s === 'yesterday') return londonToday(-1);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    throw new Error(`Invalid --date "${spec}". Use YYYY-MM-DD, today, or tomorrow.`);
+  }
+  return s;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Open a real browser session and return a `query(variables)` function that
+ * runs GraphQL from inside the page, plus a `close()`.
+ */
+export async function openSession({ headless = false, log = () => {} } = {}) {
+  const { chromium } = await import('playwright');
+
+  // Headless Chrome is refused by the API's bot protection, so a real visible
+  // window is the default here; --headless is kept only for experimentation.
+  let browser;
+  try {
+    browser = await chromium.launch({ channel: 'chrome', headless });
+  } catch {
+    // Fall back to Playwright's bundled Chromium if system Chrome isn't wired up.
+    browser = await chromium.launch({ headless });
+  }
+
+  const context = await browser.newContext({ locale: 'en-GB', timezoneId: LONDON_TZ });
+  const page = await context.newPage();
+
+  log('Opening edfringe.com to obtain a visitor session...');
+  await page.goto(SITE, { waitUntil: 'domcontentloaded', timeout: 60000 });
+
+  let token;
+  try {
+    token = await page.evaluate(bootstrapToken, { tokenUrl: TOKEN });
+  } catch (err) {
+    await browser.close();
+    throw new Error(
+      `Could not obtain a visitor token from edfringe.com (${err.message}). ` +
+        'Re-run with --headed to see whether the site is showing a check or a consent banner.',
+    );
+  }
+  log('Session established.');
+
+  const query = (variables) =>
+    page.evaluate(
+      async ({ url, q, vars, bearer }) => {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: `Bearer ${bearer}`,
+          },
+          body: JSON.stringify({ query: q, variables: vars }),
+        });
+        const text = await res.text();
+        if (!res.ok) throw new Error(`API returned HTTP ${res.status}: ${text.slice(0, 200)}`);
+        const json = JSON.parse(text);
+        if (json.errors?.length) throw new Error(`GraphQL error: ${json.errors[0].message}`);
+        return json.data;
+      },
+      { url: API, q: EVENTS_SEARCH, vars: variables, bearer: token },
+    );
+
+  return { query, close: () => browser.close() };
+}
+
+/**
+ * Runs inside the page. Returns the bearer token the GraphQL API expects.
+ *
+ * The site grants read access to anonymous visitors by POSTing a fixed
+ * "anonymous" credential — published in its own client bundle — to /token, then
+ * caching the result in a short-lived cookie. We reuse an existing cookie when
+ * one is present, and otherwise read the handshake out of the live bundle so
+ * there is no copy of it checked into this repository.
+ */
+async function bootstrapToken({ tokenUrl }) {
+  const cached = (document.cookie.match(/(^| )(access_token|auth_token)=([^;]+)/) || [])[3];
+  if (cached) return decodeURIComponent(cached);
+
+  const scripts = [...document.querySelectorAll('script[src]')]
+    .map((s) => s.src)
+    .filter((s) => s.includes('/_next/static/chunks/'))
+    // The handshake lives in the shared _app chunk; check it first.
+    .sort((a, b) => Number(b.includes('pages/_app')) - Number(a.includes('pages/_app')));
+
+  let creds = null;
+  for (const src of scripts) {
+    const text = await fetch(src).then((r) => (r.ok ? r.text() : ''));
+    const m = text.match(/username:\s*"([^"]+)"\s*,\s*password:\s*"([^"]+)"/);
+    if (m) {
+      creds = { username: m[1], password: m[2] };
+      break;
+    }
+  }
+  if (!creds) throw new Error('anonymous handshake not found in site bundle');
+
+  const res = await fetch(tokenUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(creds),
+  });
+  if (!res.ok) throw new Error(`token endpoint returned HTTP ${res.status}`);
+
+  const json = await res.json();
+  if (!json?.token) throw new Error('token endpoint returned no token');
+
+  document.cookie = `auth_token=${encodeURIComponent(json.token)}; path=/; max-age=1800`;
+  return json.token;
+}
+
+/**
+ * Page through every event running on `date` in the requested genres.
+ * Returns the raw event objects (each still carrying its full run of dates).
+ */
+export async function fetchEvents({
+  date,
+  genres = [],
+  keyword,
+  per = 50,
+  delayMs = 300,
+  session,
+  log = () => {},
+}) {
+  // Pin the sort explicitly: without it the server is free to reorder between
+  // requests, which makes page boundaries drift and yields duplicates and gaps.
+  const criteria = { onDates: [date], page: 0, per, sortBy: 'TITLE', sortBySeed: '0' };
+  if (genres.length) criteria.genres = genres;
+  if (keyword) criteria.keyword = keyword;
+
+  const byId = new Map();
+  let total = Infinity;
+  let seen = 0;
+
+  for (let page = 0; seen < total; page += 1) {
+    const block = (await session.query({ criteria: { ...criteria, page } })).events;
+    total = block.total;
+
+    if (!block.results.length) break;
+    for (const ev of block.results) byId.set(ev.id, ev);
+    seen += block.results.length;
+
+    log(`  fetched ${Math.min(seen, total)}/${total} events`);
+    if (seen < total) await sleep(delayMs);
+  }
+
+  if (byId.size < total) {
+    log(`  warning: ${total - byId.size} event(s) missing — the listing shifted while paging.`);
+  }
+
+  return [...byId.values()];
+}
+
+/**
+ * Expand events into one row per performance on `date`, sorted by start time.
+ *
+ * An event's `performances` list covers its whole run, so this is also what
+ * pins each row to the requested day.
+ */
+export function performancesOn(events, date, { includeCancelled = false, dayStart = '06:00' } = {}) {
+  const rows = [];
+  const seenPerformances = new Set();
+
+  for (const ev of events) {
+    for (const perf of ev.performances ?? []) {
+      if (!perf.dateTime) continue;
+      if (perf.id != null && seenPerformances.has(perf.id)) continue;
+      if (perf.id != null) seenPerformances.add(perf.id);
+      const { date: localDate, time } = londonParts(perf.dateTime);
+      if (localDate !== date) continue;
+      if (perf.cancelled && !includeCancelled) continue;
+
+      rows.push({
+        time,
+        dateTime: perf.dateTime,
+        title: ev.title,
+        genre: ev.genre,
+        venue: ev.venues?.[0]?.title ?? ev.spaces?.[0]?.venueName ?? '',
+        space: ev.spaces?.[0]?.title ?? '',
+        duration: Number(perf.duration || ev.duration) || null,
+        presentedBy: ev.presentedBy ?? '',
+        ageRestriction: formatAge(ev.ageRestriction),
+        priceType: ev.priceType ?? '',
+        free: !!ev.freeTicketed,
+        soldOut: !!perf.soldOut,
+        cancelled: !!perf.cancelled,
+        ticketStatus: perf.ticketStatus ?? '',
+        ticketsAvailable: perf.ticketsAvailable ?? null,
+        url: ev.slug ? `https://www.edfringe.com/tickets/whats-on/${ev.slug}` : '',
+        eventId: ev.id,
+        performanceId: perf.id,
+      });
+    }
+  }
+
+  const cutoff = toMinutes(dayStart);
+  for (const r of rows) r.sortMinutes = rotate(toMinutes(r.time), cutoff);
+
+  rows.sort((a, b) => a.sortMinutes - b.sortMinutes || a.title.localeCompare(b.title));
+  return rows;
+}
+
+/** The API reports age limits as spelled-out enums, e.g. SIXTEEN -> "16+". */
+const AGE_WORDS = {
+  ZERO: 0, ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5, SIX: 6, SEVEN: 7,
+  EIGHT: 8, NINE: 9, TEN: 10, ELEVEN: 11, TWELVE: 12, THIRTEEN: 13,
+  FOURTEEN: 14, FIFTEEN: 15, SIXTEEN: 16, SEVENTEEN: 17, EIGHTEEN: 18,
+};
+
+function formatAge(value) {
+  if (!value) return '';
+  const n = AGE_WORDS[String(value).toUpperCase()];
+  return n === undefined ? String(value) : n === 0 ? '' : `${n}+`;
+}
+
+const toMinutes = (hhmm) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};
+
+/**
+ * The Fringe runs past midnight, and the site lists a 00:30 show under the
+ * calendar day it technically falls on. Sorting on the raw clock would open the
+ * day with the late shows, so anything before the cutoff is pushed to the end.
+ */
+const rotate = (minutes, cutoff) => (minutes < cutoff ? minutes + 1440 : minutes);
+
+/** Apply the post-fetch filters the API doesn't express directly. */
+export function applyFilters(rows, { venue, after, before, availableOnly, freeOnly } = {}) {
+  let out = rows;
+  if (venue) {
+    const needle = venue.toLowerCase();
+    out = out.filter(
+      (r) => r.venue.toLowerCase().includes(needle) || r.space.toLowerCase().includes(needle),
+    );
+  }
+  if (after) out = out.filter((r) => r.time >= after);
+  if (before) out = out.filter((r) => r.time <= before);
+  if (availableOnly) out = out.filter((r) => !r.soldOut && !r.cancelled);
+  if (freeOnly) out = out.filter((r) => r.free);
+  return out;
+}

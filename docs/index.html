@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fringe by Time — Edinburgh Festival Fringe listings sorted by show time</title>
+<meta name="description" content="Edinburgh Festival Fringe listings for a chosen date, sorted by start time.">
+<style>
+  :root {
+    --bg: #fbfaf8;
+    --surface: #ffffff;
+    --border: #e3ded6;
+    --text: #1c1a17;
+    --muted: #6d675e;
+    --accent: #b3122c;
+    --accent-soft: #fdeef1;
+    --shadow: 0 1px 2px rgba(28, 26, 23, .06), 0 4px 12px rgba(28, 26, 23, .04);
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16151a;
+      --surface: #1e1d23;
+      --border: #33313a;
+      --text: #eceaf0;
+      --muted: #9d98a6;
+      --accent: #ff7a90;
+      --accent-soft: #33222a;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 14px rgba(0, 0, 0, .25);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  a { color: inherit; }
+
+  header {
+    padding: 28px 20px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; letter-spacing: -.02em; }
+  .sub { margin: 0; color: var(--muted); font-size: .9rem; }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    align-items: flex-end;
+    margin-top: 18px;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label {
+    font-size: .72rem;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  select, input[type="search"], input[type="time"] {
+    font: inherit;
+    padding: 7px 10px;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    min-width: 0;
+  }
+  input[type="search"] { min-width: 220px; }
+  select:focus-visible, input:focus-visible, button:focus-visible, th button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .check { display: flex; align-items: center; gap: 6px; font-size: .88rem; padding-bottom: 8px; }
+
+  main { padding: 20px; }
+  .status { color: var(--muted); font-size: .88rem; margin: 0 0 12px; }
+  .status strong { color: var(--text); }
+
+  .table-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 14px; vertical-align: top; }
+  thead th {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    font-size: .72rem;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--muted);
+    padding: 0;
+    z-index: 1;
+  }
+  thead th button {
+    all: unset;
+    cursor: pointer;
+    display: block;
+    width: 100%;
+    padding: 11px 14px;
+    font: inherit;
+    color: inherit;
+    text-transform: inherit;
+    letter-spacing: inherit;
+  }
+  thead th button:hover { color: var(--text); }
+  thead th[aria-sort] button { color: var(--accent); }
+  .arrow { opacity: .85; }
+  tbody tr { border-bottom: 1px solid var(--border); }
+  tbody tr:last-child { border-bottom: 0; }
+  tbody tr:hover { background: var(--accent-soft); }
+  .time { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .title a { font-weight: 600; text-decoration: none; }
+  .title a:hover { text-decoration: underline; }
+  .meta { color: var(--muted); font-size: .82rem; margin-top: 2px; }
+  .venue { color: var(--muted); font-size: .9rem; }
+  .len { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tag {
+    display: inline-block;
+    font-size: .68rem;
+    font-weight: 700;
+    letter-spacing: .04em;
+    padding: 2px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    margin-left: 6px;
+    vertical-align: 1px;
+  }
+  .tag.sold { color: var(--accent); border-color: var(--accent); }
+  .empty { padding: 40px 14px; text-align: center; color: var(--muted); }
+
+  footer { padding: 24px 20px 40px; color: var(--muted); font-size: .8rem; }
+
+  /* The venue is its own column on wide screens, and folds into the title cell on narrow ones. */
+  .venue-sm { display: none; }
+
+  @media (max-width: 720px) {
+    .hide-sm { display: none; }
+    .venue-sm { display: block; }
+    th, td { padding: 9px 10px; }
+    input[type="search"] { min-width: 150px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Fringe by Time</h1>
+    <p class="sub">Edinburgh Festival Fringe listings for a chosen date, sorted by start time.</p>
+
+    <div class="controls">
+      <div class="field">
+        <label for="date">Date</label>
+        <select id="date"></select>
+      </div>
+      <div class="field">
+        <label for="genre">Genre</label>
+        <select id="genre"><option value="">All genres</option></select>
+      </div>
+      <div class="field">
+        <label for="from">From</label>
+        <input type="time" id="from" step="300">
+      </div>
+      <div class="field">
+        <label for="to">To</label>
+        <input type="time" id="to" step="300">
+      </div>
+      <div class="field">
+        <label for="q">Search</label>
+        <input type="search" id="q" placeholder="Show, venue or company">
+      </div>
+      <label class="check"><input type="checkbox" id="avail"> Available only</label>
+      <label class="check"><input type="checkbox" id="free"> Free only</label>
+      <label class="check" title="Shows starting after midnight belong to the previous evening, so list them at the end of the day."><input type="checkbox" id="late" checked> Late shows last</label>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <p class="status" id="status">Loading…</p>
+  <div class="table-card">
+    <table>
+      <thead>
+        <tr>
+          <th data-key="time" aria-sort="ascending"><button type="button">Time <span class="arrow">▲</span></button></th>
+          <th data-key="title"><button type="button">Show <span class="arrow"></span></button></th>
+          <th data-key="venue" class="hide-sm"><button type="button">Venue <span class="arrow"></span></button></th>
+          <th data-key="duration" class="hide-sm"><button type="button">Length <span class="arrow"></span></button></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>No performances match these filters.</div>
+  </div>
+</main>
+
+<footer class="wrap">
+  <p id="generated"></p>
+  <p>Data scraped from edfringe.com. Times are Edinburgh local time. Unofficial; not affiliated with the Edinburgh Festival Fringe Society.</p>
+</footer>
+
+<script>
+const el = (id) => document.getElementById(id);
+const state = { rows: [], sortKey: 'time', sortDir: 1, index: null };
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function loadIndex() {
+  const res = await fetch('data/index.json', { cache: 'no-cache' });
+  if (!res.ok) throw new Error('Could not load data/index.json');
+  state.index = await res.json();
+
+  const dates = state.index.dates ?? [];
+  el('date').innerHTML = dates
+    .map((d) => `<option value="${esc(d.date)}">${esc(formatDate(d.date))}</option>`)
+    .join('');
+
+  const genres = state.index.genres ?? [];
+  el('genre').innerHTML =
+    '<option value="">All genres</option>' +
+    genres.map((g) => `<option value="${esc(g.value)}">${esc(g.label)}</option>`).join('');
+
+  if (state.index.generatedAt) {
+    el('generated').textContent =
+      'Data last refreshed ' + new Date(state.index.generatedAt).toLocaleString();
+  }
+
+  const wanted = new URLSearchParams(location.search).get('date');
+  if (wanted && dates.some((d) => d.date === wanted)) el('date').value = wanted;
+
+  if (!dates.length) throw new Error('No dates available yet.');
+  await loadDate(el('date').value);
+}
+
+function formatDate(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, {
+    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+  });
+}
+
+async function loadDate(date) {
+  el('status').textContent = 'Loading ' + formatDate(date) + '…';
+  const res = await fetch(`data/${date}.json`, { cache: 'no-cache' });
+  if (!res.ok) throw new Error('No data file for ' + date);
+  const json = await res.json();
+  state.rows = json.performances ?? [];
+  render();
+}
+
+function filtered() {
+  const genre = el('genre').value;
+  const from = el('from').value;
+  const to = el('to').value;
+  const q = el('q').value.trim().toLowerCase();
+  const availOnly = el('avail').checked;
+  const freeOnly = el('free').checked;
+
+  return state.rows.filter((r) => {
+    if (genre && r.genre !== genre) return false;
+    if (from && r.time < from) return false;
+    if (to && r.time > to) return false;
+    if (availOnly && (r.soldOut || r.cancelled)) return false;
+    if (freeOnly && !r.free) return false;
+    if (q) {
+      const hay = (r.title + ' ' + r.venue + ' ' + (r.space || '') + ' ' + (r.presentedBy || '')).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+// The Fringe day runs past midnight, so a 00:30 show is the tail of the previous
+// evening rather than the start of the morning. When "late shows last" is on,
+// anything before 06:00 sorts to the end of the day.
+const DAY_START = 6 * 60;
+function minutesOf(row) {
+  const [h, m] = row.time.split(':').map(Number);
+  const mins = h * 60 + m;
+  return el('late').checked && mins < DAY_START ? mins + 1440 : mins;
+}
+
+function sorted(rows) {
+  const k = state.sortKey;
+  const dir = state.sortDir;
+  return [...rows].sort((a, b) => {
+    if (k === 'time') return (minutesOf(a) - minutesOf(b)) * dir || a.title.localeCompare(b.title);
+    if (k === 'duration') {
+      const av = a.duration ?? Infinity, bv = b.duration ?? Infinity;
+      return (av - bv) * dir || minutesOf(a) - minutesOf(b);
+    }
+    const cmp = String(a[k] ?? '').localeCompare(String(b[k] ?? ''), undefined, { sensitivity: 'base' });
+    // Time is the sensible tiebreaker for every other column.
+    return (cmp * dir) || minutesOf(a) - minutesOf(b);
+  });
+}
+
+function render() {
+  const rows = sorted(filtered());
+  el('status').innerHTML =
+    `<strong>${rows.length}</strong> performance${rows.length === 1 ? '' : 's'} · ` +
+    esc(formatDate(el('date').value));
+
+  el('empty').hidden = rows.length > 0;
+  el('rows').innerHTML = rows.map((r) => {
+    const tags =
+      (r.soldOut ? '<span class="tag sold">Sold out</span>' : '') +
+      (r.cancelled ? '<span class="tag sold">Cancelled</span>' : '') +
+      (r.free ? '<span class="tag">Free</span>' : '') +
+      (r.ticketStatus === 'TWO_FOR_ONE' ? '<span class="tag">2 for 1</span>' : '');
+    const meta = [r.presentedBy, r.ageRestriction].filter(Boolean).join(' · ');
+    return `<tr>
+      <td class="time">${esc(r.time)}</td>
+      <td class="title">
+        ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}${tags}
+        ${meta ? `<div class="meta">${esc(meta)}</div>` : ''}
+        <div class="meta venue-sm">${esc(r.venue)}</div>
+      </td>
+      <td class="venue hide-sm">${esc(r.venue)}${r.space && r.space !== r.venue ? `<div class="meta">${esc(r.space)}</div>` : ''}</td>
+      <td class="len hide-sm">${r.duration ? esc(r.duration) + ' min' : '—'}</td>
+    </tr>`;
+  }).join('');
+}
+
+function setSort(key) {
+  if (state.sortKey === key) {
+    state.sortDir *= -1;
+  } else {
+    state.sortKey = key;
+    state.sortDir = 1;
+  }
+  document.querySelectorAll('thead th').forEach((th) => {
+    const isActive = th.dataset.key === state.sortKey;
+    const arrow = th.querySelector('.arrow');
+    if (isActive) {
+      th.setAttribute('aria-sort', state.sortDir === 1 ? 'ascending' : 'descending');
+      arrow.textContent = state.sortDir === 1 ? '▲' : '▼';
+    } else {
+      th.removeAttribute('aria-sort');
+      arrow.textContent = '';
+    }
+  });
+  render();
+}
+
+document.querySelectorAll('thead th').forEach((th) => {
+  th.querySelector('button').addEventListener('click', () => setSort(th.dataset.key));
+});
+el('date').addEventListener('change', (e) => loadDate(e.target.value).catch(showError));
+['genre', 'from', 'to', 'avail', 'free', 'late'].forEach((id) => el(id).addEventListener('change', render));
+el('q').addEventListener('input', render);
+
+function showError(err) {
+  el('status').textContent = 'Error: ' + err.message;
+}
+
+loadIndex().catch(showError);
+</script>
+</body>
+</html>
