@@ -147,10 +147,14 @@
 
   /* The venue is its own column on wide screens, and folds into the title cell on narrow ones. */
   .venue-sm { display: none; }
+  /* Narrow screens hide the Venue and Length headers, and with them their sort
+     buttons, so those keys need a control that survives. */
+  .sort-sm { display: none; }
 
   @media (max-width: 720px) {
     .hide-sm { display: none; }
     .venue-sm { display: block; }
+    .sort-sm { display: flex; }
     th, td { padding: 9px 10px; }
     input[type="search"] { min-width: 150px; }
   }
@@ -183,6 +187,15 @@
         <label for="q">Search</label>
         <input type="search" id="q" placeholder="Show, venue or company">
       </div>
+      <div class="field sort-sm">
+        <label for="sortby">Sort by</label>
+        <select id="sortby">
+          <option value="time">Time</option>
+          <option value="title">Show</option>
+          <option value="venue">Venue</option>
+          <option value="duration">Length</option>
+        </select>
+      </div>
       <label class="check" title="Hide shows that can only be booked by contacting the venue."><input type="checkbox" id="avail"> Bookable online</label>
       <label class="check"><input type="checkbox" id="free"> Free only</label>
     </div>
@@ -190,7 +203,11 @@
 </header>
 
 <main class="wrap">
-  <p class="status" id="status">Loading…</p>
+  <noscript>
+    <p class="status">This listing sorts and filters in the browser, so it needs JavaScript enabled.
+    The underlying data is plain JSON in <code>docs/data/</code> if you'd rather read it directly.</p>
+  </noscript>
+  <p class="status" id="status" role="status" aria-live="polite">Loading…</p>
   <div class="table-card">
     <table>
       <thead>
@@ -240,6 +257,9 @@ async function loadIndex() {
   }
 
   if (!dates.length) throw new Error('No dates available yet.');
+
+  applyUrl();
+  markSortedColumn();
 
   // Land on today when it's covered, otherwise the next day that is — the range
   // starts with a handful of pre-festival exhibition days nobody wants first.
@@ -338,6 +358,16 @@ function rotateClock(hhmm) {
 }
 const minutesOf = (row) => rotateClock(row.time);
 
+// Upstream durations include obvious junk (a "45 hour" shanty night, all-day
+// exhibitions). Show long runs in hours so a bad value reads as odd rather than
+// as an enormous minute count, but never alter the underlying data.
+function fmtDuration(mins) {
+  if (mins < 90) return mins + ' min';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
 function sorted(rows) {
   const k = state.sortKey;
   const dir = state.sortDir;
@@ -360,6 +390,8 @@ function render() {
     esc(formatDate(el('date').value));
 
   el('empty').hidden = rows.length > 0;
+  el('sortby').value = state.sortKey;
+  syncUrl();
   el('rows').innerHTML = rows.map((r) => {
     const tags =
       (r.free ? '<span class="tag">Free</span>' : '') +
@@ -370,10 +402,10 @@ function render() {
       <td class="title">
         ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}${tags}
         ${meta ? `<div class="meta">${esc(meta)}</div>` : ''}
-        <div class="meta venue-sm">${esc(r.venue)}</div>
+        <div class="meta venue-sm">${esc(r.venue)}${r.duration ? ' · ' + fmtDuration(r.duration) : ''}</div>
       </td>
       <td class="venue hide-sm">${esc(r.venue)}${r.space && r.space !== r.venue ? `<div class="meta">${esc(r.space)}</div>` : ''}</td>
-      <td class="len hide-sm">${r.duration ? esc(r.duration) + ' min' : '—'}</td>
+      <td class="len hide-sm">${r.duration ? esc(fmtDuration(r.duration)) : '—'}</td>
     </tr>`;
   }).join('');
 }
@@ -385,6 +417,11 @@ function setSort(key) {
     state.sortKey = key;
     state.sortDir = 1;
   }
+  markSortedColumn();
+  render();
+}
+
+function markSortedColumn() {
   document.querySelectorAll('thead th').forEach((th) => {
     const isActive = th.dataset.key === state.sortKey;
     const arrow = th.querySelector('.arrow');
@@ -396,11 +433,13 @@ function setSort(key) {
       arrow.textContent = '';
     }
   });
-  render();
 }
 
 document.querySelectorAll('thead th').forEach((th) => {
   th.querySelector('button').addEventListener('click', () => setSort(th.dataset.key));
+});
+el('sortby').addEventListener('change', (e) => {
+  if (e.target.value !== state.sortKey) setSort(e.target.value);
 });
 el('date').addEventListener('change', (e) => loadDate(e.target.value).catch(showError));
 ['genre', 'from', 'to', 'avail', 'free'].forEach((id) => el(id).addEventListener('change', render));
@@ -409,6 +448,42 @@ el('q').addEventListener('input', () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(render, 150);
 });
+
+// Mirror the current view into the URL so it can be shared or bookmarked.
+function syncUrl() {
+  const p = new URLSearchParams();
+  const add = (k, v) => { if (v) p.set(k, v); };
+  add('date', el('date').value);
+  add('genre', el('genre').value);
+  add('from', el('from').value);
+  add('to', el('to').value);
+  add('q', el('q').value.trim());
+  if (el('avail').checked) p.set('bookable', '1');
+  if (el('free').checked) p.set('free', '1');
+  if (state.sortKey !== 'time' || state.sortDir !== 1) {
+    p.set('sort', state.sortKey + (state.sortDir === 1 ? '' : ':desc'));
+  }
+  history.replaceState(null, '', p.toString() ? '?' + p : location.pathname);
+}
+
+/** Restore whatever the URL asked for, before the first render. */
+function applyUrl() {
+  const p = new URLSearchParams(location.search);
+  if (p.get('genre')) el('genre').value = p.get('genre');
+  if (p.get('from')) el('from').value = p.get('from');
+  if (p.get('to')) el('to').value = p.get('to');
+  if (p.get('q')) el('q').value = p.get('q');
+  el('avail').checked = p.get('bookable') === '1';
+  el('free').checked = p.get('free') === '1';
+  const sort = p.get('sort');
+  if (sort) {
+    const [key, dir] = sort.split(':');
+    if (['time', 'title', 'venue', 'duration'].includes(key)) {
+      state.sortKey = key;
+      state.sortDir = dir === 'desc' ? -1 : 1;
+    }
+  }
+}
 
 function showError(err) {
   el('status').textContent = 'Error: ' + err.message;
