@@ -4,8 +4,10 @@ Scrapes Edinburgh Festival Fringe listings from [edfringe.com](https://www.edfri
 and sorts them by **show time** for a date you choose — the view the official site
 doesn't give you.
 
+**→ [migelo.github.io/fringe-scraper](https://migelo.github.io/fringe-scraper/)**
+
 - **CLI** — print a day's listings as a table, JSON, or CSV.
-- **Web page** — a static site (GitHub Pages) with sortable columns and filters.
+- **Web page** — a static site with sortable columns and filters.
 
 ## Quick start
 
@@ -58,6 +60,8 @@ Genres: `CABARET`, `CHILDRENS_SHOWS`, `COMEDY`, `CIRCUS`, `EVENTS`, `EXHIBITIONS
 `MUSIC`, `OPERA`, `SPOKEN_WORD`, `THEATRE`.
 
 ## The web page
+
+Published at **<https://migelo.github.io/fringe-scraper/>**.
 
 `docs/` is a dependency-free static site served by GitHub Pages. It reads the
 JSON in `docs/data/`, and sorts and filters entirely in the browser: click any
