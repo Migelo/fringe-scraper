@@ -53,18 +53,29 @@ arrives as `17:55:00.000Z` during BST. Everything must go through `londonParts()
 (`Europe/London`). Never parse the timestamp with local-time assumptions or slice
 the string.
 
-**The Fringe day starts at 06:00.** Shows after midnight belong to the previous
-evening. Sorting on the raw clock puts 00:30 shows at the top of the day, which
-is wrong. `performancesOn` rotates anything before 06:00 to the end; the site
-mirrors this in `minutesOf()` behind the "late shows last" toggle. Keep the two
-implementations in agreement.
+**The Fringe day runs 06:00 to 06:00.** A 00:30 show is the tail of the previous
+evening, not the start of the morning. This has to be applied in *two* places
+that must agree, and getting only one right is a real bug that shipped: `expand()`
+files each performance under `addDays(date, -1)` when it falls before the cutoff,
+*and* rotation pushes it past the 23:xx rows when sorting. The site mirrors the
+rotation in `rotateClock()`, and time-window filters compare on it too. Rotation
+is not optional or a user preference — without it the order is simply wrong.
 
 **Paging requires an explicit `sortBy`.** Without it the server reorders between
 requests, page windows drift, and you silently get duplicates *and* missing
 events (an early run lost ~14% of a day this way). `fetchEvents` pins
-`sortBy: 'TITLE', sortBySeed: '0'`, dedupes by event id, dedupes performances by
-performance id, and logs a warning if the unique count falls short of `total`.
-Treat that warning as a failure, not noise.
+`sortBy: 'TITLE', sortBySeed: '0'`, dedupes by performance id and by slot, and
+throws if the unique count falls short of `total`. The warning bypasses `log` on
+purpose so `--quiet` cannot hide it. Do not downgrade it back to advisory.
+
+**The API has no sold-out signal.** `soldOut` and `ticketsAvailable` are in the
+schema but are `false` on every performance — a diagnostic over 24,471 rows found
+no exceptions. `ticketStatus` is the only availability information that exists.
+Don't reintroduce a filter based on the dead fields.
+
+**Only `--all` may prune `docs/data/`.** A partial run refreshes a slice and must
+merge into the published index; pruning on those deleted the other 38 date files
+and required a full re-scrape to recover.
 
 **One pass gets the whole festival — don't fan out.** Every event returns its
 complete run of performances regardless of any date filter, so `--all` omits the

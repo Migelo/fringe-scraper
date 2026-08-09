@@ -33,12 +33,13 @@ TIME   SHOW                                    VENUE                        LEN
   -v, --venue <text>     Only venues/spaces matching this text
       --after <HH:MM>    Only performances starting at or after this local time
       --before <HH:MM>   Only performances starting at or before this local time
-      --available        Hide sold-out and cancelled performances
+      --bookable         Only performances you can book online
       --free             Only free-ticketed shows
   -f, --format <fmt>     table | json | csv  (default: table)
   -o, --out <file>       Write output to a file instead of stdout
   -l, --limit <n>        Show at most n performances
       --headless         Run without a visible window (usually blocked by the site)
+      --allow-partial    Accept an incomplete scrape instead of failing
       --quiet            Suppress progress messages
       --list-genres      Print valid genre values and exit
 ```
@@ -47,7 +48,7 @@ Examples:
 
 ```bash
 # Everything on tonight from 6pm that still has tickets, as CSV
-node src/cli.js -g COMEDY --after 18:00 --available -f csv -o tonight.csv
+node src/cli.js -g COMEDY --after 18:00 --bookable -f csv -o tonight.csv
 
 # Comedy and theatre at the Pleasance on a specific date
 node src/cli.js -g COMEDY,THEATRE -d 2026-08-12 -v Pleasance
@@ -104,14 +105,19 @@ the exporter locally.
 - **Times are UTC in the API.** A show the site lists at 18:55 comes back as
   `17:55Z` during BST. Everything is converted to `Europe/London`, the timezone
   the festival publishes in.
-- **The day starts at 06:00.** The Fringe runs past midnight, and the site files
-  a 00:30 show under the calendar day it technically falls on. Sorting on the raw
-  clock would open the day with the late shows, so anything before 06:00 sorts to
-  the end. On the web page this is the "late shows last" toggle.
+- **The day runs 06:00 to 06:00.** The Fringe runs past midnight, so a 00:30
+  show is the tail of that evening, not the start of the morning. Performances
+  are filed under the Fringe day they belong to and anything before 06:00 sorts
+  after the 23:xx shows, which is also why time filters compare on that rotated
+  clock — `--after 20:00 --before 02:00` spans midnight.
+- **There is no sold-out data.** The API returns `soldOut` and
+  `ticketsAvailable` but never populates them. `ticketStatus` is the only real
+  signal, which is what `--bookable` uses.
 - **Paging needs an explicit sort.** Without `sortBy`, the server reorders
   between requests, so page boundaries drift and you get duplicates and gaps. The
-  scraper pins the sort, deduplicates by event and performance id, and warns if
-  the final count falls short of the reported total.
+  scraper pins the sort, deduplicates by event and performance id, and *fails*
+  if the final count falls short of the reported total rather than publishing a
+  short day. `--allow-partial` overrides that.
 - **One row per performance, not per show.** A show with two slots on the same
   day appears twice, which is what you want when sorting by time.
 
