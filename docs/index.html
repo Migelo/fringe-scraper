@@ -185,7 +185,6 @@
       </div>
       <label class="check"><input type="checkbox" id="avail"> Available only</label>
       <label class="check"><input type="checkbox" id="free"> Free only</label>
-      <label class="check" title="Shows starting after midnight belong to the previous evening, so list them at the end of the day."><input type="checkbox" id="late" checked> Late shows last</label>
     </div>
   </div>
 </header>
@@ -291,14 +290,15 @@ function filtered() {
   });
 }
 
-// The Fringe day runs past midnight, so a 00:30 show is the tail of the previous
-// evening rather than the start of the morning. When "late shows last" is on,
-// anything before 06:00 sorts to the end of the day.
+// The Fringe day runs 06:00 to 06:00: a 00:30 show is the tail of that evening,
+// not the start of the morning. The scraper files each performance under the day
+// it belongs to, so rotating anything before 06:00 past the 23:xx shows is what
+// puts a day in true chronological order.
 const DAY_START = 6 * 60;
 function minutesOf(row) {
   const [h, m] = row.time.split(':').map(Number);
   const mins = h * 60 + m;
-  return el('late').checked && mins < DAY_START ? mins + 1440 : mins;
+  return mins < DAY_START ? mins + 1440 : mins;
 }
 
 function sorted(rows) {
@@ -368,7 +368,7 @@ document.querySelectorAll('thead th').forEach((th) => {
   th.querySelector('button').addEventListener('click', () => setSort(th.dataset.key));
 });
 el('date').addEventListener('change', (e) => loadDate(e.target.value).catch(showError));
-['genre', 'from', 'to', 'avail', 'free', 'late'].forEach((id) => el(id).addEventListener('change', render));
+['genre', 'from', 'to', 'avail', 'free'].forEach((id) => el(id).addEventListener('change', render));
 el('q').addEventListener('input', render);
 
 function showError(err) {

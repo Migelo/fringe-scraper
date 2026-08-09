@@ -254,52 +254,74 @@ export async function fetchEvents({
 }
 
 /**
- * Expand events into one row per performance on `date`, sorted by start time.
+ * Expand every performance into a row tagged with the Fringe day it belongs to.
  *
  * An event's `performances` list covers its whole run, so this is also what
- * pins each row to the requested day.
+ * assigns each row to a day. Emitted once per performance, so callers that need
+ * every day can bucket in a single pass.
  */
-export function performancesOn(events, date, { includeCancelled = false, dayStart = '06:00' } = {}) {
-  const rows = [];
-  const seenPerformances = new Set();
+function* expand(events, { includeCancelled = false, dayStart = '06:00' } = {}) {
+  const cutoff = toMinutes(dayStart);
+  const seen = new Set();
 
   for (const ev of events) {
+    const venue = ev.venues?.[0]?.title ?? ev.spaces?.[0]?.venueName ?? '';
+    const space = ev.spaces?.[0]?.title ?? '';
+
     for (const perf of ev.performances ?? []) {
       if (!perf.dateTime) continue;
-      if (perf.id != null && seenPerformances.has(perf.id)) continue;
-      if (perf.id != null) seenPerformances.add(perf.id);
-      const { date: localDate, time } = londonParts(perf.dateTime);
-      if (localDate !== date) continue;
       if (perf.cancelled && !includeCancelled) continue;
 
-      rows.push({
-        time,
-        dateTime: perf.dateTime,
-        title: ev.title,
-        genre: ev.genre,
-        venue: ev.venues?.[0]?.title ?? ev.spaces?.[0]?.venueName ?? '',
-        space: ev.spaces?.[0]?.title ?? '',
-        duration: Number(perf.duration || ev.duration) || null,
-        presentedBy: ev.presentedBy ?? '',
-        ageRestriction: formatAge(ev.ageRestriction),
-        priceType: ev.priceType ?? '',
-        free: !!ev.freeTicketed,
-        soldOut: !!perf.soldOut,
-        cancelled: !!perf.cancelled,
-        ticketStatus: perf.ticketStatus ?? '',
-        ticketsAvailable: perf.ticketsAvailable ?? null,
-        url: ev.slug ? `https://www.edfringe.com/tickets/whats-on/${ev.slug}` : '',
-        eventId: ev.id,
-        performanceId: perf.id,
-      });
+      // Two keys: the performance id, plus the slot itself. Some shows come back
+      // under two event ids sharing a slug, which the id alone doesn't catch.
+      const slot = `${perf.dateTime}|${ev.slug ?? ev.id}|${space}`;
+      const key = perf.id != null ? `id:${perf.id}` : slot;
+      if (seen.has(key) || seen.has(slot)) continue;
+      seen.add(key);
+      seen.add(slot);
+
+      const { date, time } = londonParts(perf.dateTime);
+      const minutes = toMinutes(time);
+      const late = minutes < cutoff;
+
+      yield {
+        // A 01:30 show is the tail of the previous evening's programme, not the
+        // start of the morning, so it belongs to the day before.
+        day: late ? addDays(date, -1) : date,
+        sortMinutes: late ? minutes + 1440 : minutes,
+        row: {
+          time,
+          dateTime: perf.dateTime,
+          title: clean(ev.title),
+          genre: ev.genre,
+          venue: clean(venue),
+          space: clean(space),
+          duration: Number(perf.duration || ev.duration) || null,
+          presentedBy: clean(ev.presentedBy),
+          ageRestriction: formatAge(ev.ageRestriction),
+          priceType: ev.priceType ?? '',
+          free: !!ev.freeTicketed,
+          soldOut: !!perf.soldOut,
+          cancelled: !!perf.cancelled,
+          ticketStatus: perf.ticketStatus ?? '',
+          ticketsAvailable: perf.ticketsAvailable ?? null,
+          url: ev.slug ? `https://www.edfringe.com/tickets/whats-on/${ev.slug}` : '',
+          eventId: ev.id,
+          performanceId: perf.id,
+        },
+      };
     }
   }
+}
 
-  const cutoff = toMinutes(dayStart);
-  for (const r of rows) r.sortMinutes = rotate(toMinutes(r.time), cutoff);
+const bySortOrder = (a, b) => a.sortMinutes - b.sortMinutes || a.row.title.localeCompare(b.row.title);
 
-  rows.sort((a, b) => a.sortMinutes - b.sortMinutes || a.title.localeCompare(b.title));
-  return rows;
+/** One row per performance on `date`, sorted by start time. */
+export function performancesOn(events, date, options = {}) {
+  return [...expand(events, options)]
+    .filter((x) => x.day === date)
+    .sort(bySortOrder)
+    .map((x) => x.row);
 }
 
 /** The API reports age limits as spelled-out enums, e.g. SIXTEEN -> "16+". */
@@ -320,27 +342,36 @@ const toMinutes = (hhmm) => {
   return h * 60 + m;
 };
 
-/**
- * The Fringe runs past midnight, and the site lists a 00:30 show under the
- * calendar day it technically falls on. Sorting on the raw clock would open the
- * day with the late shows, so anything before the cutoff is pushed to the end.
- */
-const rotate = (minutes, cutoff) => (minutes < cutoff ? minutes + 1440 : minutes);
+/** Calendar arithmetic on a YYYY-MM-DD string, immune to DST and epoch maths. */
+export function addDays(date, delta) {
+  const [y, m, d] = date.split('-').map(Number);
+  const shifted = new Date(Date.UTC(y, m - 1, d + delta));
+  return shifted.toISOString().slice(0, 10);
+}
+
+/** Upstream text arrives with stray whitespace and non-breaking spaces. */
+const clean = (value) =>
+  String(value ?? '')
+    .replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 /**
- * Bucket every performance in `events` by its Edinburgh-local date.
+ * Bucket every performance by Fringe day.
  * Returns a Map of YYYY-MM-DD -> rows, each list sorted by start time.
  */
 export function performancesByDate(events, options = {}) {
-  const dates = new Set();
-  for (const ev of events) {
-    for (const perf of ev.performances ?? []) {
-      if (perf.dateTime) dates.add(londonParts(perf.dateTime).date);
-    }
+  const buckets = new Map();
+
+  for (const entry of expand(events, options)) {
+    if (!buckets.has(entry.day)) buckets.set(entry.day, []);
+    buckets.get(entry.day).push(entry);
   }
 
   return new Map(
-    [...dates].sort().map((date) => [date, performancesOn(events, date, options)]),
+    [...buckets.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([day, entries]) => [day, entries.sort(bySortOrder).map((x) => x.row)]),
   );
 }
 
