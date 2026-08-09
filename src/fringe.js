@@ -143,7 +143,7 @@ export async function openSession({ headless = false, log = () => {} } = {}) {
     await browser.close();
     throw new Error(
       `Could not obtain a visitor token from edfringe.com (${err.message}). ` +
-        'Re-run with --headed to see whether the site is showing a check or a consent banner.',
+        'A visible browser is the default; the site is likely showing a check or a consent banner.',
     );
   }
   log('Session established.');
@@ -226,6 +226,7 @@ export async function fetchEvents({
   keyword,
   per = 50,
   delayMs = 300,
+  allowPartial = false,
   session,
   log = () => {},
 }) {
@@ -255,7 +256,15 @@ export async function fetchEvents({
   }
 
   if (byId.size < total) {
-    log(`  warning: ${total - byId.size} event(s) missing — the listing shifted while paging.`);
+    const missing = total - byId.size;
+    const detail =
+      `${missing} of ${total} event(s) missing — the listing shifted while paging. ` +
+      'The result would be silently incomplete.';
+    // Deliberately not routed through `log`: --quiet must not be able to hide a
+    // data-integrity problem, and a short scrape must not be published as if it
+    // were whole.
+    process.stderr.write(`  warning: ${detail}\n`);
+    if (!allowPartial) throw new Error(`${detail} Re-run, or pass --allow-partial to accept it.`);
   }
 
   return [...byId.values()];

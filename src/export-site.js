@@ -73,6 +73,7 @@ async function main() {
       genres: { type: 'string', short: 'g' },
       all: { type: 'boolean' },
       headless: { type: 'boolean' },
+      'allow-partial': { type: 'boolean' },
     },
   });
 
@@ -107,12 +108,12 @@ async function main() {
       // One unfiltered pass returns every event with its complete run, so the
       // whole festival can be bucketed by date without re-querying per day.
       log('\nScraping the whole festival in a single pass...');
-      const events = await fetchEvents({ genres, session, log });
+      const events = await fetchEvents({ genres, allowPartial: args['allow-partial'], session, log });
       for (const [date, rows] of performancesByDate(events)) write(date, rows.map(slim));
     } else {
       for (const date of dates) {
         log(`\nScraping ${date}...`);
-        const events = await fetchEvents({ date, genres, session, log });
+        const events = await fetchEvents({ date, genres, allowPartial: args['allow-partial'], session, log });
         write(date, performancesOn(events, date).map(slim));
       }
     }

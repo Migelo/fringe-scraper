@@ -29,6 +29,7 @@ Options:
   -o, --out <file>       Write output to a file instead of stdout
   -l, --limit <n>        Show at most n performances
       --headless         Run without a visible window (usually blocked by the site)
+      --allow-partial    Accept an incomplete scrape instead of failing
       --quiet            Suppress progress messages
       --list-genres      Print valid genre values and exit
   -h, --help             Show this help
@@ -56,6 +57,7 @@ function parse() {
       out: { type: 'string', short: 'o' },
       limit: { type: 'string', short: 'l' },
       headless: { type: 'boolean' },
+      'allow-partial': { type: 'boolean' },
       quiet: { type: 'boolean' },
       'list-genres': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
@@ -162,6 +164,7 @@ async function main() {
       date,
       genres,
       keyword: args.keyword,
+      allowPartial: args['allow-partial'],
       session,
       log,
     });
