@@ -10,7 +10,7 @@
  *   node src/export-site.js --days 3 --genres COMEDY
  */
 import { parseArgs } from 'node:util';
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -44,6 +44,16 @@ function slim(r) {
   if (r.free) out.free = true;
   if (r.ticketStatus === 'TWO_FOR_ONE') out.ticketStatus = r.ticketStatus;
   return out;
+}
+
+/** The published index, or empty scaffolding on a first run. */
+function readIndex() {
+  try {
+    const j = JSON.parse(readFileSync(join(DATA_DIR, 'index.json'), 'utf8'));
+    return { dates: j.dates ?? [], genres: j.genres ?? [] };
+  } catch {
+    return { dates: [], genres: [] };
+  }
 }
 
 function datesToScrape({ date, days }) {
@@ -109,29 +119,47 @@ async function main() {
     await session.close();
   }
 
-  // Drop date files from earlier runs so the site never links to stale days.
-  const keep = new Set([...summary.map((d) => `${d.date}.json`), 'index.json']);
-  for (const file of readdirSync(DATA_DIR)) {
-    if (file.endsWith('.json') && !keep.has(file)) {
-      rmSync(join(DATA_DIR, file));
-      log(`  removed stale docs/data/${file}`);
+  // Only a full pass knows the complete set of dates. A partial run (--days or
+  // --date) refreshes a slice, so it must merge into what is already published
+  // rather than treat every other date as stale and delete it.
+  const previous = readIndex();
+  let indexDates = summary;
+
+  if (args.all) {
+    const keep = new Set([...summary.map((d) => `${d.date}.json`), 'index.json']);
+    for (const file of readdirSync(DATA_DIR)) {
+      if (file.endsWith('.json') && !keep.has(file)) {
+        rmSync(join(DATA_DIR, file));
+        log(`  removed stale docs/data/${file}`);
+      }
     }
+  } else {
+    const merged = new Map(previous.dates.map((d) => [d.date, d]));
+    for (const d of summary) merged.set(d.date, d);
+    indexDates = [...merged.values()]
+      .filter((d) => existsSync(join(DATA_DIR, `${d.date}.json`)))
+      .sort((a, b) => a.date.localeCompare(b.date));
   }
 
-  // The genre list drives the site's dropdown; restrict it to what was scraped.
-  const genreList = Object.entries(GENRES)
+  // The genre list drives the site's dropdown. A partial run must not narrow it
+  // to this run's genres when other dates still hold the full set.
+  const scraped = Object.entries(GENRES)
     .filter(([value]) => !genres.length || genres.includes(value))
     .map(([value, label]) => ({ value, label }));
+  const genreList =
+    args.all || !previous.genres.length
+      ? scraped
+      : [...new Map([...previous.genres, ...scraped].map((g) => [g.value, g])).values()];
 
   writeFileSync(
     join(DATA_DIR, 'index.json'),
     JSON.stringify(
-      { generatedAt: new Date().toISOString(), dates: summary, genres: genreList },
+      { generatedAt: new Date().toISOString(), dates: indexDates, genres: genreList },
       null,
       2,
     ),
   );
-  log(`\nWrote docs/data/index.json (${summary.length} date${summary.length === 1 ? '' : 's'})`);
+  log(`\nWrote docs/data/index.json (${indexDates.length} date${indexDates.length === 1 ? '' : 's'})`);
 }
 
 main().catch((err) => {
