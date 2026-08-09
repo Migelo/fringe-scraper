@@ -223,7 +223,10 @@ export async function fetchEvents({
 }) {
   // Pin the sort explicitly: without it the server is free to reorder between
   // requests, which makes page boundaries drift and yields duplicates and gaps.
-  const criteria = { onDates: [date], page: 0, per, sortBy: 'TITLE', sortBySeed: '0' };
+  const criteria = { page: 0, per, sortBy: 'TITLE', sortBySeed: '0' };
+  // Omitting the date filter returns the whole festival. Each event carries its
+  // full run of performances either way, so one unfiltered pass covers every day.
+  if (date) criteria.onDates = [date];
   if (genres.length) criteria.genres = genres;
   if (keyword) criteria.keyword = keyword;
 
@@ -323,6 +326,23 @@ const toMinutes = (hhmm) => {
  * day with the late shows, so anything before the cutoff is pushed to the end.
  */
 const rotate = (minutes, cutoff) => (minutes < cutoff ? minutes + 1440 : minutes);
+
+/**
+ * Bucket every performance in `events` by its Edinburgh-local date.
+ * Returns a Map of YYYY-MM-DD -> rows, each list sorted by start time.
+ */
+export function performancesByDate(events, options = {}) {
+  const dates = new Set();
+  for (const ev of events) {
+    for (const perf of ev.performances ?? []) {
+      if (perf.dateTime) dates.add(londonParts(perf.dateTime).date);
+    }
+  }
+
+  return new Map(
+    [...dates].sort().map((date) => [date, performancesOn(events, date, options)]),
+  );
+}
 
 /** Apply the post-fetch filters the API doesn't express directly. */
 export function applyFilters(rows, { venue, after, before, availableOnly, freeOnly } = {}) {

@@ -65,12 +65,18 @@ column to sort, and filter by genre, time window, venue, or free text.
 Regenerate the data and push:
 
 ```bash
-node src/export-site.js --days 3 --genres COMEDY
+node src/export-site.js --all
 git commit -am "Refresh listings" && git push
 ```
 
-`--days N` scrapes today plus the next N-1 days; `--date YYYY-MM-DD` does one
-specific day. Date files no longer covered by a run are pruned automatically.
+`--all` scrapes the entire festival in a single pass — every genre, every date,
+about 45 seconds. It works because each event comes back with its complete run of
+performances, so there is no need to query day by day: one pass of ~85 requests
+replaces the ~1,250 a per-date-per-genre fan-out would need.
+
+`--days N` scrapes today plus the next N-1 days and `--date YYYY-MM-DD` does one
+specific day, if you only want a slice. Date files no longer covered by a run are
+pruned automatically.
 
 ## How it works
 

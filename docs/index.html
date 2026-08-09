@@ -227,7 +227,7 @@ async function loadIndex() {
 
   const dates = state.index.dates ?? [];
   el('date').innerHTML = dates
-    .map((d) => `<option value="${esc(d.date)}">${esc(formatDate(d.date))}</option>`)
+    .map((d) => `<option value="${esc(d.date)}">${esc(formatDate(d.date))} — ${d.count} show${d.count === 1 ? '' : 's'}</option>`)
     .join('');
 
   const genres = state.index.genres ?? [];
@@ -240,10 +240,16 @@ async function loadIndex() {
       'Data last refreshed ' + new Date(state.index.generatedAt).toLocaleString();
   }
 
-  const wanted = new URLSearchParams(location.search).get('date');
-  if (wanted && dates.some((d) => d.date === wanted)) el('date').value = wanted;
-
   if (!dates.length) throw new Error('No dates available yet.');
+
+  // Land on today when it's covered, otherwise the next day that is — the range
+  // starts with a handful of pre-festival exhibition days nobody wants first.
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+  const wanted = new URLSearchParams(location.search).get('date');
+  el('date').value =
+    (wanted && dates.some((d) => d.date === wanted) && wanted) ||
+    dates.find((d) => d.date >= today)?.date ||
+    dates.at(-1).date;
   await loadDate(el('date').value);
 }
 

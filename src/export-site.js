@@ -4,6 +4,7 @@
  *
  * Usage:
  *   node src/export-site.js                     # today
+ *   node src/export-site.js --all               # the entire festival, one pass
  *   node src/export-site.js --days 7            # today plus the next 6 days
  *   node src/export-site.js --date 2026-08-12
  *   node src/export-site.js --days 3 --genres COMEDY
@@ -17,6 +18,7 @@ import {
   fetchEvents,
   londonParts,
   openSession,
+  performancesByDate,
   performancesOn,
   resolveDate,
 } from './fringe.js';
@@ -58,6 +60,7 @@ async function main() {
       date: { type: 'string', short: 'd' },
       days: { type: 'string', default: '1' },
       genres: { type: 'string', short: 'g' },
+      all: { type: 'boolean' },
       headless: { type: 'boolean' },
     },
   });
@@ -79,25 +82,35 @@ async function main() {
   const session = await openSession({ headless: args.headless, log });
   const summary = [];
 
-  try {
-    for (const date of dates) {
-      log(`\nScraping ${date}...`);
-      const events = await fetchEvents({ date, genres, session, log });
-      const rows = performancesOn(events, date).map(slim);
+  const write = (date, rows) => {
+    writeFileSync(
+      join(DATA_DIR, `${date}.json`),
+      JSON.stringify({ date, generatedAt: new Date().toISOString(), performances: rows }),
+    );
+    log(`  wrote ${rows.length} performances to docs/data/${date}.json`);
+    summary.push({ date, count: rows.length });
+  };
 
-      writeFileSync(
-        join(DATA_DIR, `${date}.json`),
-        JSON.stringify({ date, generatedAt: new Date().toISOString(), performances: rows }),
-      );
-      log(`  wrote ${rows.length} performances to docs/data/${date}.json`);
-      summary.push({ date, count: rows.length });
+  try {
+    if (args.all) {
+      // One unfiltered pass returns every event with its complete run, so the
+      // whole festival can be bucketed by date without re-querying per day.
+      log('\nScraping the whole festival in a single pass...');
+      const events = await fetchEvents({ genres, session, log });
+      for (const [date, rows] of performancesByDate(events)) write(date, rows.map(slim));
+    } else {
+      for (const date of dates) {
+        log(`\nScraping ${date}...`);
+        const events = await fetchEvents({ date, genres, session, log });
+        write(date, performancesOn(events, date).map(slim));
+      }
     }
   } finally {
     await session.close();
   }
 
   // Drop date files from earlier runs so the site never links to stale days.
-  const keep = new Set([...dates.map((d) => `${d}.json`), 'index.json']);
+  const keep = new Set([...summary.map((d) => `${d.date}.json`), 'index.json']);
   for (const file of readdirSync(DATA_DIR)) {
     if (file.endsWith('.json') && !keep.has(file)) {
       rmSync(join(DATA_DIR, file));
